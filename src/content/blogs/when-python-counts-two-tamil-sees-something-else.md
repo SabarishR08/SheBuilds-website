@@ -4,7 +4,7 @@ author: Rakshitha
 date: 2026-12-14
 category: Engineering
 excerpt: A simple Python slice reveals a surprising challenge in handling Tamil text and building multilingual applications.
-authorlink: https://github.com/rakshithap2025cse-ctrl
+authorLink: https://github.com/rakshithap2025cse-ctrl
 ---
 
 # When Python Counts Two, Tamil Sees Something Else

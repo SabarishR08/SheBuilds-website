@@ -1,4 +1,3 @@
-
 ---
 title: "From Pixels to Melodies: Exploring Image-to-Music Generation"
 author: Vaishnavi
