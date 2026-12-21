@@ -2,7 +2,13 @@ import { requireAdmin } from '../supabase.js'
 import { readJsonBody, sendJson } from '../http.js'
 
 const BUCKET = 'product-images'
-const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']
+const MIME_TO_EXT = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+}
 
 export async function handleAdminRoutes(req, res, pathname) {
   if (!pathname.startsWith('/api/admin')) return null
@@ -59,7 +65,7 @@ export async function handleAdminRoutes(req, res, pathname) {
 
   // POST /api/admin/upload — upload base64 dataUrl to Supabase Storage
   if (pathname === '/api/admin/upload' && req.method === 'POST') {
-    const { dataUrl, fileName, contentType } = await readJsonBody(req)
+    const { dataUrl, contentType } = await readJsonBody(req)
     if (!dataUrl || typeof dataUrl !== 'string') {
       return sendJson(res, 400, { success: false, error: 'Missing image payload' })
     }
@@ -67,16 +73,20 @@ export async function handleAdminRoutes(req, res, pathname) {
     if (!match) {
       return sendJson(res, 400, { success: false, error: 'Invalid base64 image data' })
     }
-    const mime = contentType || match[1]
-    if (!ALLOWED_MIME.includes(mime)) {
+    const dataMime = match[1].toLowerCase()
+    const mime = typeof contentType === 'string' && contentType.trim() ? contentType.trim().toLowerCase() : dataMime
+    if (mime !== dataMime || !MIME_TO_EXT[mime]) {
       return sendJson(res, 400, { success: false, error: 'Unsupported image format' })
     }
     const buffer = Buffer.from(match[2], 'base64')
+    if (buffer.length === 0) {
+      return sendJson(res, 400, { success: false, error: 'Empty image payload' })
+    }
     if (buffer.length > 10 * 1024 * 1024) {
       return sendJson(res, 400, { success: false, error: 'Image exceeds 10 MB limit' })
     }
 
-    const ext = (fileName?.split('.').pop() || mime.split('/')[1] || 'png').toLowerCase()
+    const ext = MIME_TO_EXT[mime]
     const storagePath = `products/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
 
     const { error: uploadErr } = await supabase.storage

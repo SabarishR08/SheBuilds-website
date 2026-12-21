@@ -13,6 +13,23 @@ function generateMerchantTransactionId() {
   return `SB${timestamp}${random}`
 }
 
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function sanitizeImageUrl(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith('/')) return trimmed.startsWith('//') ? null : trimmed
+  try {
+    const { protocol } = new URL(trimmed)
+    return protocol === 'http:' || protocol === 'https:' ? trimmed : null
+  } catch {
+    return null
+  }
+}
+
 export async function handleStoreRoutes(req, res, pathname, searchParams) {
   // 1. GET /api/store/catalog
   if (pathname === '/api/store/catalog' && req.method === 'GET') {
@@ -89,6 +106,10 @@ export async function handleStoreRoutes(req, res, pathname, searchParams) {
     if (!code) {
       return sendJson(res, 400, { success: false, error: 'Coupon code required' })
     }
+    const parsedCartTotal = Number(cartTotal)
+    if (!Number.isFinite(parsedCartTotal) || parsedCartTotal < 0) {
+      return sendJson(res, 400, { success: false, error: 'Invalid cart total' })
+    }
 
     const supabase = getServiceClient()
     const { data: coupon } = await supabase
@@ -112,7 +133,7 @@ export async function handleStoreRoutes(req, res, pathname, searchParams) {
     if (coupon.usage_limit && coupon.usage_count >= coupon.usage_limit) {
       return sendJson(res, 200, { success: false, error: 'This coupon has reached its usage limit' })
     }
-    if (Number(cartTotal) < Number(coupon.min_order_amount || 0)) {
+    if (parsedCartTotal < Number(coupon.min_order_amount || 0)) {
       return sendJson(res, 200, {
         success: false,
         error: `Minimum order amount of ₹${coupon.min_order_amount} required`,
@@ -138,7 +159,7 @@ export async function handleStoreRoutes(req, res, pathname, searchParams) {
     let message = ''
     switch (coupon.type) {
       case 'PERCENTAGE': {
-        const disc = Number(cartTotal) * (Number(coupon.value) / 100)
+        const disc = parsedCartTotal * (Number(coupon.value) / 100)
         discountAmount = coupon.max_discount ? Math.min(disc, Number(coupon.max_discount)) : disc
         message = `${coupon.value}% off applied`
         if (coupon.max_discount && disc > Number(coupon.max_discount)) {
@@ -147,7 +168,7 @@ export async function handleStoreRoutes(req, res, pathname, searchParams) {
         break
       }
       case 'FLAT': {
-        discountAmount = Math.min(Number(coupon.value), Number(cartTotal))
+        discountAmount = Math.min(Number(coupon.value), parsedCartTotal)
         message = `₹${coupon.value} flat discount applied`
         break
       }
@@ -180,8 +201,18 @@ export async function handleStoreRoutes(req, res, pathname, searchParams) {
   // 4. POST /api/orders/create
   if (pathname === '/api/orders/create' && req.method === 'POST') {
     const { cartItems, checkoutData, couponCode } = await readJsonBody(req)
-    if (!cartItems?.length) {
+    if (!Array.isArray(cartItems) || !cartItems.length) {
       return sendJson(res, 400, { success: false, error: 'Cart is empty' })
+    }
+    if (
+      !isNonEmptyString(checkoutData?.customerName) ||
+      !isNonEmptyString(checkoutData?.customerEmail) ||
+      !isNonEmptyString(checkoutData?.customerPhone) ||
+      !checkoutData?.shippingAddress ||
+      typeof checkoutData.shippingAddress !== 'object' ||
+      Array.isArray(checkoutData.shippingAddress)
+    ) {
+      return sendJson(res, 400, { success: false, error: 'Missing required checkout details' })
     }
 
     const supabase = getServiceClient()
@@ -197,36 +228,52 @@ export async function handleStoreRoutes(req, res, pathname, searchParams) {
       return sendJson(res, 400, { success: false, error: 'Invalid delivery method' })
     }
 
-    const variantIds = cartItems.map((i) => i.variantId)
+    const variantIds = [...new Set(cartItems.map((i) => i?.variantId).filter(Boolean))]
+    if (!variantIds.length) {
+      return sendJson(res, 400, { success: false, error: 'Failed to validate cart items' })
+    }
     const { data: variants, error: varErr } = await supabase
       .from('product_variants')
-      .select('*, product:products(id, name, hsn_code, gst_rate, price_includes_gst, is_active)')
+      .select('*, product:products(id, name, hsn_code, gst_rate, price_includes_gst, is_active, is_combo)')
       .in('id', variantIds)
 
     if (varErr || !variants?.length) {
       return sendJson(res, 400, { success: false, error: 'Failed to validate cart items' })
     }
 
+    const requestedQtyByVariant = new Map()
     const lineItems = []
     for (const cartItem of cartItems) {
+      const qty = Number(cartItem?.quantity)
+      if (!Number.isInteger(qty) || qty <= 0) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Each cart item must have a positive whole-number quantity',
+        })
+      }
       const variant = variants.find((v) => v.id === cartItem.variantId)
       if (!variant || !variant.product?.is_active || !variant.is_active) {
         return sendJson(res, 400, {
           success: false,
-          error: `Product "${cartItem.productName}" is no longer available`,
+          error: `Product "${cartItem?.productName || 'item'}" is no longer available`,
         })
       }
-      if (!cartItem.isCombo && !variant.allow_backorder && variant.stock < cartItem.quantity) {
+      // Always trust the DB product flag rather than client-supplied cartItem.isCombo.
+      const isCombo = Boolean(variant.product.is_combo)
+      const totalRequested = (requestedQtyByVariant.get(variant.id) || 0) + qty
+      requestedQtyByVariant.set(variant.id, totalRequested)
+      if (!isCombo && !variant.allow_backorder && variant.stock < totalRequested) {
         return sendJson(res, 400, {
           success: false,
-          error: `Insufficient stock for "${cartItem.productName} - ${cartItem.variantName}"`,
+          error: `Insufficient stock for "${variant.product.name} - ${variant.name}"`,
         })
       }
       lineItems.push({
         variant,
         cartItem,
+        isCombo,
         unitPrice: Number(variant.price),
-        quantity: Number(cartItem.quantity),
+        quantity: qty,
         gstRate: Number(variant.product.gst_rate ?? 18),
         priceIncludesGst: variant.product.price_includes_gst ?? true,
       })
@@ -354,7 +401,7 @@ export async function handleStoreRoutes(req, res, pathname, searchParams) {
         cgst_amount: round2(gst.cgstAmount * li.quantity),
         sgst_amount: round2(gst.sgstAmount * li.quantity),
         total: round2((li.priceIncludesGst ? li.unitPrice : gst.priceWithGst) * li.quantity),
-        image_url: li.cartItem.imageUrl || null,
+        image_url: sanitizeImageUrl(li.cartItem.imageUrl),
         ...(li.cartItem.comboSelections ? { combo_selections: li.cartItem.comboSelections } : {}),
       }
     })
@@ -364,7 +411,7 @@ export async function handleStoreRoutes(req, res, pathname, searchParams) {
     // Decrement stock for non-combo items & increment coupon usage
     await Promise.all([
       ...lineItems
-        .filter((li) => !li.cartItem.isCombo)
+        .filter((li) => !li.isCombo)
         .map((li) =>
           supabase.rpc('decrement_stock', {
             p_variant_id: li.variant.id,
