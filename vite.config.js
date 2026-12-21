@@ -1,7 +1,8 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import sharp from 'sharp'
 import { defineConfig, loadEnv } from 'vite'
 import { SITE_URL } from './src/siteConfig.js'
 
@@ -22,6 +23,53 @@ function siteUrl() {
         const text = await readFile(target, 'utf8').catch(() => null)
         if (text !== null) await writeFile(target, text.replaceAll('%SITE_URL%', SITE_URL))
       }
+    },
+  }
+}
+
+// Reads intrinsic pixel dimensions for blog images so inline <img> elements reserve space (no CLS).
+function blogImageSizes() {
+  const virtualId = 'virtual:blog-image-sizes'
+  const resolvedId = '\0' + virtualId
+  const imageRe = /\.(jpe?g|png|webp|avif)$/i
+  let imagesDir = path.resolve(process.cwd(), 'src/content/blogs/images')
+
+  return {
+    name: 'blog-image-sizes',
+    configResolved(config) {
+      imagesDir = path.resolve(config.root, 'src/content/blogs/images')
+    },
+    resolveId(id) {
+      if (id === virtualId) return resolvedId
+    },
+    async load(id) {
+      if (id !== resolvedId) return
+      const sizes = {}
+      const files = await readdir(imagesDir).catch(() => [])
+      await Promise.all(
+        files
+          .filter((file) => imageRe.test(file))
+          .map(async (file) => {
+            try {
+              const { width, height } = await sharp(path.join(imagesDir, file)).metadata()
+              if (width && height) sizes[file] = { width, height }
+            } catch {
+              // Skip unreadable files; scripts/check-blogs.mjs reports invalid assets
+            }
+          }),
+      )
+      return `export default ${JSON.stringify(sizes)}`
+    },
+    configureServer(server) {
+      server.watcher.add(imagesDir)
+      const invalidate = (file) => {
+        if (path.dirname(path.resolve(file)) !== imagesDir) return
+        const mod = server.moduleGraph.getModuleById(resolvedId)
+        if (mod) server.moduleGraph.invalidateModule(mod)
+      }
+      server.watcher.on('add', invalidate)
+      server.watcher.on('change', invalidate)
+      server.watcher.on('unlink', invalidate)
     },
   }
 }
@@ -52,6 +100,6 @@ export default defineConfig(({ mode }) => {
   Object.assign(process.env, env)
 
   return {
-    plugins: [react(), tailwindcss(), siteUrl(), localApiMiddleware()],
+    plugins: [react(), tailwindcss(), siteUrl(), blogImageSizes(), localApiMiddleware()],
   }
 })

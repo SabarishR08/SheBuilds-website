@@ -30,6 +30,9 @@ const ALLOWED_KEYS = new Set([...REQUIRED_KEYS, ...OPTIONAL_KEYS])
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
 const READ_TIME_RE = /^[1-9]\d{0,2} min$/
+const FENCE_OPEN_RE = /^(`{3,})\s*(.*)$/
+const SAFE_LANG_RE = /^[A-Za-z0-9_+#.-]{1,24}$/
+const IMAGE_LINE_RE = /^!\[([^\]]*)\]\(([^)\s]+)\)$/
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 
 // Only absolute http(s) and mailto links; anything else (javascript:, data:, relative) is refused
@@ -56,13 +59,18 @@ const unquote = (value) => {
   return v
 }
 
-const countWords = (text) => (text.match(/\S+/g) || []).length
+const countWords = (text) => (text.replace(/^\s*`{3,}.*$/gm, '').match(/\S+/g) || []).length
 
-// Body text -> blocks: paragraphs (blank-line separated), "## " h2, "### " h3, "- " list items
+// Body text -> blocks: paragraphs (blank-line separated), "## " h2, "### " h3, "- " list items,
+// fenced ``` code blocks, and standalone ![alt](file) inline images.
 function toBlocks(body) {
   const blocks = []
   let paragraph = []
   let list = null
+  let code = null
+  let hasH1 = false
+  let hasInlineImageWarning = false
+  let unclosedFenceLine = null
 
   const flush = () => {
     if (paragraph.length) blocks.push({ type: 'p', text: paragraph.join(' ') })
@@ -71,27 +79,69 @@ function toBlocks(body) {
     list = null
   }
 
-  for (const rawLine of body.split('\n')) {
-    const line = rawLine.trim()
-    if (!line) {
+  const lines = body.split('\n')
+  lines.forEach((rawLine, idx) => {
+    const trimmed = rawLine.trim()
+    if (code) {
+      if (trimmed.length >= code.fence.length && /^`+$/.test(trimmed)) {
+        blocks.push({ type: 'code', lang: code.lang, code: code.lines.join('\n') })
+        code = null
+      } else {
+        code.lines.push(rawLine)
+      }
+      return
+    }
+
+    const fenceMatch = FENCE_OPEN_RE.exec(trimmed)
+    if (fenceMatch) {
       flush()
-    } else if (line.startsWith('### ')) {
+      const lang = fenceMatch[2].trim()
+      code = {
+        fence: fenceMatch[1],
+        lang: SAFE_LANG_RE.test(lang) ? lang : '',
+        lines: [],
+        startLine: idx + 1,
+      }
+      return
+    }
+
+    if (!trimmed) {
       flush()
-      blocks.push({ type: 'h3', text: line.slice(4).trim() })
-    } else if (line.startsWith('## ')) {
+      return
+    }
+
+    const imgMatch = IMAGE_LINE_RE.exec(trimmed)
+    if (imgMatch) {
       flush()
-      blocks.push({ type: 'h2', text: line.slice(3).trim() })
-    } else if (line.startsWith('- ')) {
+      blocks.push({ type: 'img', alt: imgMatch[1].trim(), src: imgMatch[2].trim() })
+      return
+    }
+
+    if (/^\s*#\s/.test(rawLine)) hasH1 = true
+    if (/!\[[^\]]*\]\(/.test(trimmed.replace(/`[^`\n]+`/g, ''))) hasInlineImageWarning = true
+
+    if (trimmed.startsWith('### ')) {
+      flush()
+      blocks.push({ type: 'h3', text: trimmed.slice(4).trim() })
+    } else if (trimmed.startsWith('## ')) {
+      flush()
+      blocks.push({ type: 'h2', text: trimmed.slice(3).trim() })
+    } else if (trimmed.startsWith('- ')) {
       if (paragraph.length) flush()
       list = list || []
-      list.push(line.slice(2).trim())
+      list.push(trimmed.slice(2).trim())
     } else {
       if (list) flush()
-      paragraph.push(line)
+      paragraph.push(trimmed)
     }
+  })
+
+  if (code) {
+    unclosedFenceLine = code.startLine
+    blocks.push({ type: 'code', lang: code.lang, code: code.lines.join('\n') })
   }
   flush()
-  return blocks
+  return { blocks, hasH1, hasInlineImageWarning, unclosedFenceLine }
 }
 
 /**
@@ -199,9 +249,28 @@ export function parsePost(fileName, raw, { categories = CATEGORIES, coverNames =
   const wordCount = countWords(body)
   if (wordCount < MIN_WORDS) fail(`the story has ${wordCount} words; the minimum is ${MIN_WORDS}`)
   if (wordCount > MAX_WORDS) fail(`the story has ${wordCount} words; the maximum is ${MAX_WORDS}`)
-  if (/^\s*#\s/m.test(body)) warn('"# " headings are not supported in the story (the title is the main heading); use "## "')
-  if (/^\s*```/m.test(body)) warn('code blocks are not supported yet and will show as plain text')
-  if (/!\[[^\]]*\]\(/.test(body)) warn('images inside the story are not supported yet and will show as plain text')
+
+  const { blocks, hasH1, hasInlineImageWarning, unclosedFenceLine } = toBlocks(body)
+  if (hasH1) warn('"# " headings are not supported in the story (the title is the main heading); use "## "')
+  if (unclosedFenceLine !== null) {
+    fail(`unclosed code block starting at body line ${unclosedFenceLine}; add a closing "\`\`\`" line`)
+  }
+  if (hasInlineImageWarning) {
+    warn('inline images must be placed on their own line as ![alt text](file-name.jpg)')
+  }
+  for (const block of blocks) {
+    if (block.type !== 'img') continue
+    if (!block.alt) {
+      fail(`inline image "${block.src}" requires non-empty alt text describing the image`)
+    } else if (block.alt.length > MAX_COVER_ALT) {
+      warn(`inline image "${block.src}" alt text is ${block.alt.length} characters; try to keep it under ${MAX_COVER_ALT}`)
+    }
+    if (block.src.includes('/') || block.src.includes('\\') || block.src.includes('..') || /^[a-z]+:/i.test(block.src)) {
+      fail(`inline image "${block.src}" must be just the file name in src/content/blogs/images/ (e.g. "my-diagram.png")`)
+    } else if (!coverNames.includes(block.src)) {
+      fail(`inline image "${block.src}" was not found in src/content/blogs/images/ (use just the file name, e.g. "my-diagram.png")`)
+    }
+  }
 
   const readTime = fields.readTime || `${Math.max(1, Math.ceil(wordCount / WORDS_PER_MINUTE))} min`
 
@@ -218,6 +287,6 @@ export function parsePost(fileName, raw, { categories = CATEGORIES, coverNames =
     coverAlt: fields.coverAlt || null,
     placeholder,
     wordCount,
-    blocks: toBlocks(body),
+    blocks,
   })
 }

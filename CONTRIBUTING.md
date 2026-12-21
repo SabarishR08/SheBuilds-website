@@ -103,8 +103,12 @@ optional fields can stay commented out. Unknown fields are rejected, so a typo l
 `catagory` fails the check. Don't add `placeholder`: it marks a sample post, which never appears on the live site.
 
 **Writing your story:** paragraphs separated by an empty line; `## Heading` and
-`### Smaller heading`; lists with `- ` at the start of each line; `**bold**`, `*italic*` and
-`[link text](https://example.com)`. Images inside the story, code blocks and HTML aren't
+`### Smaller heading`; lists with `- ` at the start of each line; `**bold**`, `*italic*`,
+`` `inline code` `` and `[link text](https://example.com)`. For code blocks, wrap lines in
+triple backticks on their own lines (with an optional language tag such as ` ```js `). For an
+image inside the story, upload a `.jpg`, `.png`, `.webp` or `.avif` file to
+`src/content/blogs/images/` (same size limits as covers) and place
+`![A short description](file-name.jpg)` on its own line with non-empty alt text. Raw HTML isn't
 supported yet. The story must be 80 to 3000 words.
 
 ### Cover image (optional)

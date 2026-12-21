@@ -1,4 +1,5 @@
 // Posts live in src/content/blogs/*.md. To add a blog, copy _TEMPLATE.md (see CONTRIBUTING.md). 'all' is a reserved slug.
+import imageSizes from 'virtual:blog-image-sizes'
 import { CATEGORIES, parsePost } from './blogSchema.js'
 
 export { CATEGORIES }
@@ -17,9 +18,12 @@ const files = import.meta.glob(['/src/content/blogs/*.md', '!/src/content/blogs/
   eager: true,
 })
 
-// file name -> bundled URL
+// file name -> bundled URL (and intrinsic dimensions for inline images to avoid layout shift)
 const coverFiles = import.meta.glob('/src/content/blogs/images/*.{jpg,jpeg,png,webp,avif}', { eager: true, import: 'default' })
 const COVERS = Object.fromEntries(Object.entries(coverFiles).map(([path, url]) => [path.split('/').pop(), url]))
+export const BLOG_IMAGES = Object.fromEntries(
+  Object.entries(COVERS).map(([name, url]) => [name, { url, width: imageSizes[name]?.width, height: imageSizes[name]?.height }]),
+)
 
 const devWarn = (msg) => {
   if (import.meta.env.DEV) console.warn(`[blogs] ${msg}`)

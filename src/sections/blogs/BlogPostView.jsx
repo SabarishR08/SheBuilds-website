@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import BlogBody, { ExternalLink } from './BlogBody.jsx'
 import BlogCard, { Avatar, BlogMedia } from './BlogCard.jsx'
 import WriteForUs from './WriteForUs.jsx'
-import { POSTS, formatDate } from './blogsData.js'
+import { POSTS, BLOG_IMAGES, formatDate } from './blogsData.js'
 import { prefersReducedMotion } from '../../siteSections.js'
 import usePageMeta from '../../components/usePageMeta.js'
 import { SITE_URL } from '../../siteConfig.js'
@@ -88,7 +88,7 @@ export default function BlogPostView({ slug }) {
           <span>{post.readTime} read</span>
         </div>
 
-        <BlogBody blocks={post.blocks} />
+        <BlogBody blocks={post.blocks} images={BLOG_IMAGES} />
 
         <WriteForUs variant="strip" headingLevel={2} />
       </article>

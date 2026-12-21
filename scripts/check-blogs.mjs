@@ -34,7 +34,7 @@ for (const file of imageFiles) {
   }
   const kb = Math.round(statSync(join(IMAGES_DIR, file)).size / 1024)
   if (kb > MAX_KB) errors.push(`${label}: ${kb} KB is over the 1 MB limit; resize it to about 1200 px wide`)
-  else if (kb > WARN_KB) warnings.push(`${label}: ${kb} KB; please keep covers under ${WARN_KB} KB (about 1200 px wide)`)
+  else if (kb > WARN_KB) warnings.push(`${label}: ${kb} KB; please keep blog images under ${WARN_KB} KB (about 1200 px wide)`)
 }
 
 // ---- Posts ----

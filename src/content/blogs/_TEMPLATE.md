@@ -12,7 +12,9 @@ excerpt: One or two sentences that make people want to read your story (up to 18
 ---
 Delete this line and write your story.
 
-Write in plain paragraphs and leave an empty line between them. You can make words **bold** or *italic*, and add a link like [this example link](https://example.com).
+Write in plain paragraphs and leave an empty line between them. You can make words **bold** or *italic*, highlight `inline code`, and add a link like [this example link](https://example.com).
+
+Use triple backticks on their own lines for a code block (optional language tag like `js` or `python`), or place `![A short description](file-name.jpg)` on its own line for an image uploaded to `src/content/blogs/images/` (non-empty alt text required).
 
 ## A section heading
 
