@@ -128,17 +128,16 @@ function PhotoViewer({ initialIndex, onClose }) {
           ref={photo}
           className="gallery__full rounded-md border-2 border-ink bg-ink"
           src={IMAGES[index].src}
-          alt=""
+          alt={IMAGES[index].alt}
           onTouchStart={(e) => { touch.current = e.touches.length === 1 ? e.touches[0] : null }}
           onTouchCancel={() => { touch.current = null }}
           onTouchEnd={onTouchEnd}
         />
-        <figcaption id="gallery-caption" aria-live="polite" aria-atomic="true" className="my-4 text-center font-medium">
-          <span className="sr-only">Photo {index + 1} of {IMAGES.length}. </span>
-          {IMAGES[index].alt}
+        <figcaption id="gallery-caption" aria-live="polite" aria-atomic="true" className="sr-only">
+          Photo {index + 1} of {IMAGES.length}.{IMAGES[index].alt ? ` ${IMAGES[index].alt}` : ''}
         </figcaption>
       </figure>
-      <div className="flex items-center justify-center gap-5">
+      <div className="mt-4 flex items-center justify-center gap-5">
         <button type="button" className={`${buttonClass} bg-accent-alt text-2xl`} aria-label="Previous photo" onClick={() => step(-1)}>
           ←
         </button>
